@@ -1,3 +1,20 @@
+# GalacticEmu
+
+A Linux emulator for iPhone and iPad — Benjamin's fork of
+[Kernarium](https://github.com/imxieyi/Kernarium) by imxieyi, rebranded as
+GalacticEmu. It runs a real Linux kernel natively on iOS through User-mode
+Linux, emulating only the guest programs.
+
+GalacticEmu is a fork: all credit for the runtime, kernel work and the
+original apps goes to the Kernarium project and its contributors. This
+repository keeps the upstream code and history; the changes here are the
+app name, bundle identifier and branding. Licensed under GPL-2.0-or-later,
+same as upstream — see [LICENSE](LICENSE).
+
+The upstream README follows.
+
+---
+
 Kernarium
 ===
 

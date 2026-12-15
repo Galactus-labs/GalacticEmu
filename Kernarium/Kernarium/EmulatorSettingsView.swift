@@ -201,7 +201,7 @@ struct EmulatorSettingsView: View {
 
                 Section("Background") {
                     Picker(
-                        "When Kernarium is in the background",
+                        "When GalacticEmu is in the background",
                         selection: $backgroundMode
                     ) {
                         ForEach(offeredBackgroundModes) { mode in

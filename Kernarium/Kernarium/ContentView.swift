@@ -380,15 +380,15 @@ struct GuestRunEnd: Equatable {
     }
 
     var message: String {
-        let relaunch = "Relaunch Kernarium to start it again."
+        let relaunch = "Relaunch GalacticEmu to start it again."
         if hostRefusedMemory {
             let cause = "This device couldn\u{2019}t give it the memory it " + "asked for. "
             return canLowerMemory
-                ? cause + "Choose a smaller size in Emulator settings, then " + "relaunch Kernarium."
+                ? cause + "Choose a smaller size in Emulator settings, then " + "relaunch GalacticEmu."
                 : cause + relaunch
         }
         if restartedInALoop {
-            return "Kernarium stopped booting it. Relaunch Kernarium to try " + "again."
+            return "GalacticEmu stopped booting it. Relaunch GalacticEmu to try " + "again."
         }
         return shutDown
             ? relaunch
@@ -448,7 +448,7 @@ private struct MemoryRefusalNotice: View {
 enum MemoryRefusalText {
     static func message(reason: String, sizesOffered: Bool) -> String {
         sizesOffered
-            ? reason + ". Choose another size in Emulator settings and " + "relaunch Kernarium."
+            ? reason + ". Choose another size in Emulator settings and " + "relaunch GalacticEmu."
             : reason + "."
     }
 }
@@ -522,10 +522,10 @@ struct GPUBudgetWarning: Equatable {
     var title: String { "Memory may run short" }
 
     var message: String {
-        "iOS lets Kernarium use \(limitMiB) MiB. After the guest\u{2019}s "
+        "iOS lets GalacticEmu use \(limitMiB) MiB. After the guest\u{2019}s "
             + "\(guestMemoryMiB) MiB and the emulator, only \(availableMiB) "
             + "MiB is left for graphics, which take at least \(floorMiB) MiB, "
-            + "so iOS may end Kernarium. Give the guest less memory in " + "Emulator settings."
+            + "so iOS may end GalacticEmu. Give the guest less memory in " + "Emulator settings."
     }
 
     var systemName: String { "exclamationmark.triangle" }
