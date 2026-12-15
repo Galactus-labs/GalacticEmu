@@ -1,0 +1,118 @@
+# GalacticEmu — build an unsigned, sideloadable IPA in CI.
+#
+# Benjamin: paste this into .github/workflows/build-ipa.yml in
+# Galactus-byte/GalacticEmu (the Muse GitHub App can't add workflow files).
+#
+# Honest expectations:
+# - This is a huge build. Kernarium compiles its own dependencies (Mesa,
+#   KosmicKrisp Vulkan-to-Metal, LLVM pieces) and runtime frameworks before
+#   Xcode even opens the app. First run may take hours and could hit the
+#   6-hour GitHub job limit; the cache step below is there so later runs
+#   reuse the dependency prefix.
+# - The IPA is UNSIGNED. AltStore/SideStore re-sign it with your Apple ID
+#   when you install, same as upstream Andarium releases. Free Apple ID =
+#   7-day expiry, refresh in AltStore.
+# - Needs a runner with the iOS 26 SDK (deployment target is iOS 26.0).
+#   macos-26 is the newest GitHub-hosted image; if Xcode there is older,
+#   the build will fail at the SDK check and this needs a newer runner.
+# - The app needs a Linux rootfs image at runtime (it boots an image from
+#   the app's Documents folder, default kde-20260929-r2.erofs). The IPA
+#   alone does not include a distro; you add the image file yourself.
+# - JIT is optional and needs StikDebug, same as Andarium.
+
+name: Build GalacticEmu IPA
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - 'Kernarium/**'
+      - 'GuestHost/**'
+      - 'darwin/**'
+      - 'cmake/**'
+      - 'CMakeLists.txt'
+      - 'CMakePresets.json'
+      - '.github/workflows/build-ipa.yml'
+
+concurrency:
+  group: build-ipa-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: macos-26
+    timeout-minutes: 350
+    steps:
+      - name: Check out
+        uses: actions/checkout@v4
+        with:
+          submodules: recursive
+          fetch-depth: 1
+
+      - name: Show Xcode and SDKs
+        run: |
+          xcodebuild -version
+          xcodebuild -showsdks | grep -i iphoneos || true
+
+      - name: Install build tools
+        run: brew install cmake ninja
+
+      # Dependency prefix is the expensive part; cache it between runs.
+      - name: Cache dependencies
+        uses: actions/cache@v4
+        with:
+          path: .build/dependencies
+          key: galacticemu-deps-${{ hashFiles('dependencies/manifest.tsv') }}
+          restore-keys: |
+            galacticemu-deps-
+
+      # Per upstream AGENTS.md, dependencies/prepare.sh is the only step
+      # allowed to use the network; it fetches and builds the verified
+      # private dependency prefixes (Mesa, KosmicKrisp, LLVM, ...).
+      # If this script's name/flags differ in your checkout, check
+      # dependencies/README.md and adjust.
+      - name: Prepare dependencies
+        run: dependencies/prepare.sh
+
+      # Build the iOS device runtime frameworks (Linux + Android kernels
+      # are consumed as accepted prebuilt bundles; this does not compile
+      # a kernel).
+      - name: Configure and build iOS device runtimes
+        run: |
+          cmake --preset kernarium-ios-device
+          cmake --build --preset kernarium-ios-device
+
+      - name: Package frameworks for Xcode
+        run: Kernarium/scripts/package-ios-frameworks.sh --sdk device
+
+      # Unsigned archive: no DEVELOPMENT_TEAM, signing disabled.
+      # AltStore/SideStore sign on install.
+      - name: Archive GalacticEmu (unsigned)
+        run: |
+          xcodebuild archive \
+            -project Kernarium/Kernarium.xcodeproj \
+            -scheme Kernarium \
+            -configuration Release \
+            -destination 'generic/platform=iOS' \
+            -archivePath "$RUNNER_TEMP/GalacticEmu.xcarchive" \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY=""
+
+      - name: Package IPA
+        run: |
+          APP=$(find "$RUNNER_TEMP/GalacticEmu.xcarchive/Products/Applications" -maxdepth 1 -name '*.app' | head -1)
+          echo "App: $APP"
+          mkdir -p "$RUNNER_TEMP/Payload"
+          cp -R "$APP" "$RUNNER_TEMP/Payload/"
+          cd "$RUNNER_TEMP"
+          zip -qry GalacticEmu-unsigned.ipa Payload
+          ls -lh GalacticEmu-unsigned.ipa
+
+      - name: Upload IPA
+        uses: actions/upload-artifact@v4
+        with:
+          name: GalacticEmu-unsigned-ipa
+          path: ${{ runner.temp }}/GalacticEmu-unsigned.ipa
+          retention-days: 14
