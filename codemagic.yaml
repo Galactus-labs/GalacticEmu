@@ -32,6 +32,9 @@ workflows:
           # Upstream's script looks for a venv at .build/gpu-tools-venv.
           python3 -m venv .build/gpu-tools-venv
           .build/gpu-tools-venv/bin/pip install --quiet meson mako packaging pyyaml
+          # KosmicKrisp compiles Metal shaders; Codemagic images ship
+          # without the Metal toolchain component.
+          xcodebuild -downloadComponent MetalToolchain
       # prepare.sh is the only step allowed to use the network per
       # upstream AGENTS.md. The iOS device build needs two dependency
       # products prepared and built into private prefixes first:
