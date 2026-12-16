@@ -26,7 +26,7 @@ workflows:
           xcodebuild -version
           xcodebuild -showsdks | grep -i iphoneos || true
       - name: Install build tools
-        script: brew install cmake ninja
+        script: brew install cmake ninja meson pkg-config autoconf automake libtool
       # prepare.sh is the only step allowed to use the network per
       # upstream AGENTS.md. The iOS device build needs two dependency
       # products prepared and built into private prefixes first:
