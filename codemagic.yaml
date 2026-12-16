@@ -28,7 +28,15 @@ workflows:
       # Only step allowed to use the network per upstream AGENTS.md;
       # fetches/builds Mesa, KosmicKrisp, LLVM into private prefixes.
       - name: Prepare dependencies
-        script: dependencies/prepare.sh
+        script: |
+          # Savannah (GNU's git server) throws transient 502s; retry.
+          ok=0
+          for attempt in 1 2 3; do
+            if dependencies/prepare.sh; then ok=1; break; fi
+            echo "prepare.sh failed (attempt $attempt), retrying in 30s..."
+            sleep 30
+          done
+          [ "$ok" = 1 ]
       - name: Configure and build iOS device runtimes
         script: |
           cmake --preset kernarium-ios-device
