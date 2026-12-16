@@ -18,6 +18,8 @@ workflows:
     cache:
       cache_paths:
         - .build/dependencies
+        - .build/dependency-cache
+        - external/sources
     scripts:
       - name: Show Xcode and SDKs
         script: |
@@ -25,18 +27,28 @@ workflows:
           xcodebuild -showsdks | grep -i iphoneos || true
       - name: Install build tools
         script: brew install cmake ninja
-      # Only step allowed to use the network per upstream AGENTS.md;
-      # fetches/builds Mesa, KosmicKrisp, LLVM into private prefixes.
+      # prepare.sh is the only step allowed to use the network per
+      # upstream AGENTS.md. The iOS device build needs two dependency
+      # products prepared and built into private prefixes first:
+      # apple-gpu-vulkan-experiment (Mesa/KosmicKrisp/libepoxy) and
+      # ios-network (GLib/libslirp).
       - name: Prepare dependencies
         script: |
           # Savannah (GNU's git server) throws transient 502s; retry.
           ok=0
           for attempt in 1 2 3; do
-            if dependencies/prepare.sh; then ok=1; break; fi
+            if dependencies/prepare.sh --product apple-gpu-vulkan-experiment \
+               && dependencies/prepare.sh --product ios-network; then
+              ok=1; break
+            fi
             echo "prepare.sh failed (attempt $attempt), retrying in 30s..."
             sleep 30
           done
           [ "$ok" = 1 ]
+      - name: Build Apple GPU dependencies (iOS)
+        script: dependencies/build-apple-gpu.sh --platform ios
+      - name: Build iOS network dependencies
+        script: dependencies/build-ios-network.sh --platform ios
       - name: Configure and build iOS device runtimes
         script: |
           cmake --preset kernarium-ios-device
