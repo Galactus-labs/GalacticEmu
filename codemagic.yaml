@@ -1,0 +1,60 @@
+# GalacticEmu — unsigned IPA build on Codemagic (free tier).
+#
+# Free plan: 500 Mac mini M2 minutes/month, builds capped at 120 minutes.
+# This workflow is manual-start only (no triggering section) so pushes
+# don't burn free minutes. Start it from the Codemagic UI.
+#
+# The IPA is UNSIGNED. AltStore/SideStore re-sign on install.
+# The app needs a Linux rootfs image at runtime (Documents folder,
+# default kde-20260929-r2.erofs); the IPA does not include a distro.
+
+workflows:
+  galacticemu-ipa:
+    name: Build GalacticEmu IPA (unsigned)
+    max_build_duration: 120
+    instance_type: mac_mini_m2
+    environment:
+      xcode: latest
+    cache:
+      cache_paths:
+        - .build/dependencies
+    scripts:
+      - name: Show Xcode and SDKs
+        script: |
+          xcodebuild -version
+          xcodebuild -showsdks | grep -i iphoneos || true
+      - name: Install build tools
+        script: brew install cmake ninja
+      # Only step allowed to use the network per upstream AGENTS.md;
+      # fetches/builds Mesa, KosmicKrisp, LLVM into private prefixes.
+      - name: Prepare dependencies
+        script: dependencies/prepare.sh
+      - name: Configure and build iOS device runtimes
+        script: |
+          cmake --preset kernarium-ios-device
+          cmake --build --preset kernarium-ios-device
+      - name: Package frameworks for Xcode
+        script: Kernarium/scripts/package-ios-frameworks.sh --sdk device
+      - name: Archive GalacticEmu (unsigned)
+        script: |
+          xcodebuild archive \
+            -project Kernarium/Kernarium.xcodeproj \
+            -scheme Kernarium \
+            -configuration Release \
+            -destination 'generic/platform=iOS' \
+            -archivePath "$CM_BUILD_DIR/GalacticEmu.xcarchive" \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY=""
+      - name: Package IPA
+        script: |
+          APP=$(find "$CM_BUILD_DIR/GalacticEmu.xcarchive/Products/Applications" -maxdepth 1 -name '*.app' | head -1)
+          echo "App: $APP"
+          mkdir -p "$CM_BUILD_DIR/Payload"
+          cp -R "$APP" "$CM_BUILD_DIR/Payload/"
+          cd "$CM_BUILD_DIR"
+          zip -qry GalacticEmu-unsigned.ipa Payload
+          ls -lh GalacticEmu-unsigned.ipa
+    artifacts:
+      - GalacticEmu-unsigned.ipa
+      - /tmp/xcodebuild_logs/*.log
