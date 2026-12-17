@@ -1,9 +1,16 @@
 # GalacticEmu — unsigned IPA build on Codemagic (free tier).
 #
 # Free plan: 250 Mac mini M2 minutes/month (cut from 500 on 2026-12-16),
-# builds capped at 120 minutes. Cache everything expensive.
-# This workflow is manual-start only (no triggering section) so pushes
-# don't burn free minutes. Start it from the Codemagic UI.
+# builds capped at 120 minutes. This workflow is manual-start only (no
+# triggering section) so pushes don't burn free minutes. Start it from
+# the Codemagic UI.
+#
+# Cache notes (Codemagic docs): caching must be ENABLED in the app
+# settings or cache_paths do nothing; cache is only saved after a
+# SUCCESSFUL build; personal-account cache limit is 3GB. So cache only
+# the expensive-to-rebuild outputs (kernel bundle + dependency
+# prefixes), not the multi-GB source/git caches, which would blow the
+# limit and lose the whole cache.
 #
 # The IPA is UNSIGNED. AltStore/SideStore re-sign on install.
 # The app needs a Linux rootfs image at runtime (Documents folder,
@@ -18,11 +25,8 @@ workflows:
       xcode: latest
     cache:
       cache_paths:
-        - .build/dependencies
-        - .build/dependency-cache
         - .build/kernel/artifacts
-        - .build/kernel-cache
-        - external/sources
+        - .build/dependencies
     scripts:
       - name: Show Xcode and SDKs
         script: |
@@ -32,6 +36,11 @@ workflows:
         script: |
           set -euo pipefail
           brew install cmake ninja meson pkg-config autoconf automake libtool make llvm
+          # Upstream requires a Git identity: dependency patch replay and
+          # the kernel patch replay both create commits. A fresh Codemagic
+          # runner may not have one, which fails those steps.
+          git config --global user.name "GalacticEmu Builder"
+          git config --global user.email "builder@bonjo-client.uk"
           # KosmicKrisp needs Python modules mako, packaging, yaml.
           # Upstream's script looks for a venv at .build/gpu-tools-venv.
           python3 -m venv .build/gpu-tools-venv
@@ -39,6 +48,50 @@ workflows:
           # KosmicKrisp compiles Metal shaders; Codemagic images ship
           # without the Metal toolchain component.
           xcodebuild -downloadComponent MetalToolchain
+      # The mainline Linux kernel bundle is NOT published upstream
+      # (releases only ship the Android bundle), so build + publish it
+      # here. CMake configure expects it at
+      # .build/kernel/artifacts/mainline-6.18-arm64-4k-<release-id>.
+      # This runs FIRST, before the GPU/network dependency builds: it is
+      # the unproven step, so if it fails it fails before those minutes
+      # are spent. Skipped when the bundle is restored from cache.
+      - name: Build kernel artifact (mainline arm64)
+        script: |
+          set -euo pipefail
+          ARTIFACT_DIR=.build/kernel/artifacts/mainline-6.18-arm64-4k-20261213-k61867r2-linux-arm64
+          if [ -f "$ARTIFACT_DIR/kernel-artifact.json" ]; then
+            echo "Kernel artifact already cached, skipping kernel build."
+            exit 0
+          fi
+          # Kernel source needs a case-sensitive filesystem; Codemagic's
+          # default volume is case-insensitive, so mount a sparse disk
+          # image (grows as needed instead of allocating 30GB up front).
+          hdiutil create -type SPARSE -size 30g -fs "Case-sensitive APFS" -volname KernelBuild /tmp/kernelbuild
+          hdiutil attach /tmp/kernelbuild.sparseimage
+          KROOT=/Volumes/KernelBuild
+          # Host tools for BTF (pahole + static libelf), per upstream.
+          # BOTH prepares are required (build-kernel-host-tools.sh usage):
+          # the product sources AND the pinned archives, with the
+          # manifest path relative to the repo root.
+          dependencies/prepare.sh --product kernel-host-tools
+          dependencies/prepare.sh --archive-manifest dependencies/kernel-host-tools/archives.tsv
+          dependencies/build-kernel-host-tools.sh
+          # Fetch pinned Linux 6.18.67 and replay the Darwin patch series.
+          printf 'UML_KERNEL_SOURCE_DIR=%s/linux\n' "$KROOT" > kernel/mainline-6.18/source-location.conf
+          kernel/mainline-6.18/scripts/prepare-source.sh
+          export UML_KERNEL_CC="$(brew --prefix llvm)/bin/clang"
+          export UML_KERNEL_HOST_CC="$UML_KERNEL_CC"
+          export UML_KERNEL_LD="$(brew --prefix llvm)/bin/ld.lld"
+          export UML_KERNEL_OBJCOPY="$(brew --prefix llvm)/bin/llvm-objcopy"
+          kernel/mainline-6.18/build/build-kernel.sh --slice arm64 --build "$KROOT/build-arm64"
+          python3 kernel/mainline-6.18/build/publish-artifact.py \
+            --source "$KROOT/linux" \
+            --build "$KROOT/build-arm64" \
+            --slice arm64 --product linux \
+            --output-root "$PWD/.build/kernel/artifacts" \
+            --release-id 20261213-k61867r2-linux-arm64 \
+            --objcopy "$(brew --prefix llvm)/bin/llvm-objcopy"
+          ls "$ARTIFACT_DIR"
       # prepare.sh is the only step allowed to use the network per
       # upstream AGENTS.md. The iOS device build needs two dependency
       # products prepared and built into private prefixes first:
@@ -72,42 +125,7 @@ workflows:
           NET_PREFIX=.build/dependencies/ios-device-arm64/network
           ls -lh "$GPU_PREFIX/lib/libepoxy.a"
           ls "$NET_PREFIX/lib"
-      # The mainline Linux kernel bundle is NOT published upstream
-      # (releases only ship the Android bundle), so build + publish it
-      # here. CMake configure expects it at
-      # .build/kernel/artifacts/mainline-6.18-arm64-4k-<release-id>.
-      # Cached, so this stage is skipped once it exists.
-      - name: Build kernel artifact (mainline arm64)
-        script: |
-          set -euo pipefail
-          ARTIFACT_DIR=.build/kernel/artifacts/mainline-6.18-arm64-4k-20261213-k61867r2-linux-arm64
-          if [ -f "$ARTIFACT_DIR/kernel-artifact.json" ]; then
-            echo "Kernel artifact already cached, skipping kernel build."
-            exit 0
-          fi
-          # Kernel source needs a case-sensitive filesystem; Codemagic's
-          # default volume is case-insensitive, so mount a disk image.
-          hdiutil create -size 30g -fs "Case-sensitive APFS" -volname KernelBuild /tmp/kernelbuild.dmg
-          hdiutil attach /tmp/kernelbuild.dmg
-          KROOT=/Volumes/KernelBuild
-          # Host tools for BTF (pahole + static libelf), per upstream.
-          dependencies/prepare.sh --archive-manifest kernel-host-tools/archives.tsv
-          dependencies/build-kernel-host-tools.sh
-          # Fetch pinned Linux 6.18.67 and replay the Darwin patch series.
-          printf 'UML_KERNEL_SOURCE_DIR=%s/linux\n' "$KROOT" > kernel/mainline-6.18/source-location.conf
-          kernel/mainline-6.18/scripts/prepare-source.sh
-          export UML_KERNEL_CC="$(brew --prefix llvm)/bin/clang"
-          export UML_KERNEL_LD="$(brew --prefix llvm)/bin/ld.lld"
-          export UML_KERNEL_OBJCOPY="$(brew --prefix llvm)/bin/llvm-objcopy"
-          kernel/mainline-6.18/build/build-kernel.sh --slice arm64 --build "$KROOT/build-arm64"
-          kernel/mainline-6.18/build/publish-artifact.py \
-            --source "$KROOT/linux" \
-            --build "$KROOT/build-arm64" \
-            --slice arm64 --product linux \
-            --output-root "$PWD/.build/kernel/artifacts" \
-            --release-id 20261213-k61867r2-linux-arm64 \
-            --objcopy "$(brew --prefix llvm)/bin/llvm-objcopy"
-          ls "$ARTIFACT_DIR"
+          ls .build/kernel/artifacts/mainline-6.18-arm64-4k-20261213-k61867r2-linux-arm64/kernel-artifact.json
       - name: Configure iOS device runtimes
         script: |
           set -euo pipefail
