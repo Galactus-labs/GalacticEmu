@@ -27,6 +27,7 @@ workflows:
           xcodebuild -showsdks | grep -i iphoneos || true
       - name: Install build tools
         script: |
+          set -euo pipefail
           brew install cmake ninja meson pkg-config autoconf automake libtool
           # KosmicKrisp needs Python modules mako, packaging, yaml.
           # Upstream's script looks for a venv at .build/gpu-tools-venv.
@@ -42,6 +43,7 @@ workflows:
       # ios-network (GLib/libslirp).
       - name: Prepare dependencies
         script: |
+          set -uo pipefail
           # Savannah (GNU's git server) throws transient 502s; retry.
           ok=0
           for attempt in 1 2 3; do
@@ -57,14 +59,29 @@ workflows:
         script: dependencies/build-apple-gpu.sh --platform ios
       - name: Build iOS network dependencies
         script: dependencies/build-ios-network.sh --platform ios
-      - name: Configure and build iOS device runtimes
+      # Preflight: fail here, with the missing file named, instead of
+      # letting CMake configure die and ninja report a missing
+      # build.ninja (which hides the real error).
+      - name: Verify dependency prefixes
         script: |
+          set -euo pipefail
+          GPU_PREFIX=.build/dependencies/apple-gpu-vulkan-experiment/ios-device-arm64
+          NET_PREFIX=.build/dependencies/ios-device-arm64/network
+          ls -lh "$GPU_PREFIX/lib/libepoxy.a"
+          ls "$NET_PREFIX/lib"
+      - name: Configure iOS device runtimes
+        script: |
+          set -euo pipefail
           cmake --preset kernarium-ios-device
+      - name: Build iOS device runtimes
+        script: |
+          set -euo pipefail
           cmake --build --preset kernarium-ios-device
       - name: Package frameworks for Xcode
         script: Kernarium/scripts/package-ios-frameworks.sh --sdk device
       - name: Archive GalacticEmu (unsigned)
         script: |
+          set -euo pipefail
           xcodebuild archive \
             -project Kernarium/Kernarium.xcodeproj \
             -scheme Kernarium \
@@ -76,6 +93,7 @@ workflows:
             CODE_SIGN_IDENTITY=""
       - name: Package IPA
         script: |
+          set -euo pipefail
           APP=$(find "$CM_BUILD_DIR/GalacticEmu.xcarchive/Products/Applications" -maxdepth 1 -name '*.app' | head -1)
           echo "App: $APP"
           mkdir -p "$CM_BUILD_DIR/Payload"
