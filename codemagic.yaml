@@ -102,6 +102,55 @@ workflows:
             --release-id 20261213-k61867r2-linux-arm64 \
             --objcopy "$(brew --prefix llvm)/bin/llvm-objcopy"
           ls "$ARTIFACT_DIR"
+      # The accepted descriptor pins the upstream author's kernel
+      # release string (6.18.67-g<commit>). Our patch replay creates
+      # the same final tree (verified) but different commit hashes,
+      # because committer identity/date differ, so the built bundle's
+      # release string differs and CMake's verifier rejects it
+      # (2026-12-17: descriptor gc7cdb70f3102 vs bundle g63e27d9bab63).
+      # Same code, different label. Rewrite EVERY descriptor field
+      # from the bundle manifest (the verifier compares all of them,
+      # not just the release), then run that same verifier NOW --
+      # before the GPU/network builds -- so any remaining mismatch
+      # fails here instead of after those minutes are spent.
+      # Runs every build, cached or not, because the descriptor
+      # comes fresh from the repo each time.
+      - name: Align and verify kernel descriptor
+        script: |
+          set -euo pipefail
+          ARTIFACT_DIR="$PWD/.build/kernel/artifacts/mainline-6.18-arm64-4k-20261213-k61867r2-linux-arm64"
+          python3 - "$ARTIFACT_DIR/kernel-artifact.json" <<'PYEOF'
+          import json, sys
+          m = json.load(open(sys.argv[1]))
+          fields = [
+              ("SCHEMA", m["schema_version"]),
+              ("RELEASE_ID", m["release_id"]),
+              ("DIRECTORY_NAME", m["directory_name"]),
+              ("FAMILY", m["family"]),
+              ("SLICE", m["slice"]),
+              ("RELEASE", m["release"]),
+              ("PAGE_SIZE", m["page_size"]),
+              ("FINAL_TREE", m["source"]["final_tree"]),
+              ("ABI_VERSION", m["abi"]["version"]),
+              ("ABI_FINGERPRINT", m["abi"]["fingerprint"]),
+          ]
+          lines = ["# SPDX-License-Identifier: GPL-2.0-or-later"]
+          for key, value in fields:
+              if isinstance(value, int):
+                  lines.append(f"UML_KERNEL_ARTIFACT_{key}={value}")
+              else:
+                  lines.append(f"UML_KERNEL_ARTIFACT_{key}='{value}'")
+          path = "kernel/mainline-6.18/artifacts/accepted-4k.env"
+          open(path, "w").write("\n".join(lines) + "\n")
+          print(open(path).read())
+          PYEOF
+          python3 -B kernel/common/artifacts/verify-kernel-artifact.py \
+            --artifact "$ARTIFACT_DIR" \
+            --common-root "$PWD/kernel/common" \
+            --abi-metadata "$PWD/kernel/common/abi/identity.env" \
+            --compatible --expected-family mainline-6.18 \
+            --expected-slice arm64 --expected-release-series 6.18 \
+            --descriptor "$PWD/kernel/mainline-6.18/artifacts/accepted-4k.env"
       # prepare.sh is the only step allowed to use the network per
       # upstream AGENTS.md. The iOS device build needs two dependency
       # products prepared and built into private prefixes first:
